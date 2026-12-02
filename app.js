@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.3';
+  var VERSION = '1.4.0';
   var STORE_KEY = 'ringtimer.cfg.v1';
 
   /* ================================================================
@@ -89,7 +89,15 @@
     var m = Math.floor(sec / 60), s = sec % 60;
     return m + ':' + pad2(s);
   }
+  /* 診断ログ: 音が鳴らなかったときの原因調べ用 (設定画面の一番下で見られる。直近80件) */
+  var diagLog = [], diagT0 = Date.now();
+  function dlog(s) {
+    var sec = Math.floor((Date.now() - diagT0) / 1000);
+    diagLog.push(pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60) + ' ' + s);
+    if (diagLog.length > 80) { diagLog.shift(); }
+  }
   function trace(s) {
+    dlog(s);
     if (window.__RT_TEST && window.__RT_TEST.log) { window.__RT_TEST.log(s); }
   }
 
@@ -137,12 +145,26 @@
     var ctx = null, master = null, noise = null;
     var raw = {}, buffers = {};
 
+    /* 音を鳴らす前に毎回呼ぶ。止まっていた(suspended / interrupted)ら再開を試みる */
     function ensure() {
-      if (ctx) { return ctx; }
+      if (ctx) {
+        if (ctx.state && ctx.state !== 'running') {
+          dlog('!! 再生前に ctx=' + ctx.state);
+          tryResume();
+        }
+        return ctx;
+      }
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { return null; }
       try {
         ctx = new AC();
+        /* 電話・読み上げ・画面ロックなどで止まったら、すぐ再開を試みる */
+        try {
+          ctx.onstatechange = function () {
+            dlog('ctx→' + ctx.state);
+            if (ctx.state !== 'running') { tryResume(); }
+          };
+        } catch (e0) {}
         master = ctx.createGain();
         master.gain.value = cfg.vol;
         master.connect(ctx.destination);
@@ -195,7 +217,7 @@
       var c = ensure();
       if (c) {
         try {
-          if (c.state === 'suspended' && c.resume) { c.resume(); }
+          if (c.state !== 'running') { tryResume(); }
           var b = c.createBuffer(1, 1, 22050);
           var s = c.createBufferSource();
           s.buffer = b;
@@ -213,15 +235,52 @@
       } catch (e2) {}
     }
 
-    function resumeCtx() {
-      if (ctx && ctx.state === 'suspended' && ctx.resume) { try { ctx.resume(); } catch (e) {} }
+    /* 無音ループ(audio)が止まっていたら再開 */
+    function kick() {
       try {
         if (keepEl && keepEl.paused) {
           var p = keepEl.play();
           if (p && p.catch) { p.catch(function () {}); }
         }
-      } catch (e2) {}
+      } catch (e) {}
     }
+
+    function tryResume() {
+      if (!ctx) { return; }
+      kick();
+      if (ctx.state === 'running' || !ctx.resume) { return; }
+      try {
+        var p = ctx.resume();
+        if (p && p.then) {
+          p.then(function () { dlog('resume成功 ctx=' + ctx.state); },
+                 function () { dlog('resume失敗 ctx=' + ctx.state); });
+        }
+      } catch (e) {}
+    }
+
+    /* 画面に戻ったとき */
+    function resumeCtx() { tryResume(); }
+
+    /* 動作中、1秒ごとに見張る: 止まっていたら再開 */
+    var lastWatch = '';
+    function watch() {
+      if (!ctx) { return; }
+      if (ctx.state !== 'running') {
+        if (lastWatch !== ctx.state) { dlog('見張り: ctx=' + ctx.state); }
+        lastWatch = ctx.state;
+        tryResume();
+      } else {
+        lastWatch = '';
+        kick();
+      }
+    }
+
+    /* 音を鳴らす少し前に呼ぶ: 先に目を覚まさせておく */
+    function prime() {
+      tryResume();
+    }
+
+    function ctxState() { return ctx ? ctx.state : '(未作成)'; }
 
     function setVol(v) { if (master) { master.gain.value = v; } }
 
@@ -500,16 +559,32 @@
       return null;
     }
 
+    /* iOS Safari の読み上げは、(1)発話オブジェクトが途中で破棄されて止まる (2)キューが詰まって以後無音になる
+     * ことがあるので、発話は変数に持っておき、詰まっていたら一度キャンセルしてから話す */
+    var ttsRef = null;
+
     function tts(text) {
       try {
-        if (!window.speechSynthesis) { return; }
+        var ss = window.speechSynthesis;
+        if (!ss) { return; }
         var u = new SpeechSynthesisUtterance(text);
         var v = pickVoice();
         if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'ja-JP'; }
         u.rate = 0.9;
         u.pitch = 0.7;
         u.volume = cfg.vol;
-        window.speechSynthesis.speak(u);
+        u.onerror = function (e) { dlog('読み上げエラー ' + (e && e.error)); };
+        ttsRef = u;
+        var go = function () {
+          try { if (ss.paused) { ss.resume(); } ss.speak(u); } catch (e2) {}
+        };
+        if (ss.speaking || ss.pending) {
+          dlog('読み上げが詰まっていたのでキャンセルして再開');
+          ss.cancel();
+          setTimeout(go, 80);
+        } else {
+          go();
+        }
       } catch (e) {}
     }
 
@@ -525,7 +600,8 @@
     }
 
     return {
-      unlock: unlock, resumeCtx: resumeCtx, setVol: setVol, preload: preload,
+      unlock: unlock, resumeCtx: resumeCtx, watch: watch, prime: prime, ctxState: ctxState,
+      setVol: setVol, preload: preload,
       startSound: startSound, endSound: endSound, hit: hit, clap: clap, beep: beep, buzz: buzz, whistle: whistle, say: say, cancelSpeech: cancelSpeech,
       voiceNames: voiceNames, refreshVoices: refreshVoices
     };
@@ -692,6 +768,12 @@
     var f = run.flags;
     var remaining = seg.dur - elapsed;
 
+    /* 次の合図の約1.5秒前に、音の出力を先に目覚めさせておく (読み上げの後などで止まっていても間に合わせる) */
+    if (!f.prime && remaining <= 1.5) {
+      f.prime = true;
+      AudioEngine.prime();
+    }
+
     if (cfg.voice && (seg.type === 'prepare' || seg.type === 'rest') &&
         !f.call && remaining <= CONFIG.callLead) {
       f.call = true;
@@ -742,9 +824,20 @@
     updateButtons();
   }
 
+  var lastTickAt = 0, lastWatchAt = 0;
+
   function tick() {
     if (run.status !== 'running') { return; }
     var now = Date.now();
+    /* タイマーが長く止まっていたら記録 (iPhoneが処理を絞っていないかの確認用) */
+    if (lastTickAt && now - lastTickAt > 1000) { dlog('!! タイマー遅延 ' + (now - lastTickAt) + 'ms'); }
+    lastTickAt = now;
+    /* 1秒ごとに、音の出力が止まっていないか見張る */
+    if (now - lastWatchAt >= 1000) {
+      lastWatchAt = now;
+      AudioEngine.watch();
+      if (cfg.keepAwake && awakeVideo && awakeVideo.paused) { startVideoAwake(); }
+    }
     var seg = segs[run.i];
     var elapsed = (now - run.segStart) / 1000;
     var entered = false;
@@ -763,7 +856,11 @@
       elapsed = (now - run.segStart) / 1000;
       entered = true;
     }
-    if (entered && elapsed < 1.5) { enterSound(seg); }
+    if (entered) {
+      /* 遅れが3秒以内なら鳴らす。それより遅れたら(復帰直後など)鳴らさない */
+      if (elapsed < 3) { enterSound(seg); }
+      else { dlog('!! 合図をスキップ(遅れ ' + elapsed.toFixed(1) + '秒) ' + seg.type); }
+    }
     events(seg, elapsed);
     render();
   }
@@ -776,6 +873,8 @@
     run.segStart = Date.now();
     run.pausedAt = 0;
     run.flags = {};
+    lastTickAt = 0;
+    dlog('--- スタート ctx=' + AudioEngine.ctxState());
     enterSound(segs[0]);
     startTimer();
     tick();
@@ -794,6 +893,7 @@
   function resume() {
     run.segStart += Date.now() - run.pausedAt;
     run.status = 'running';
+    lastTickAt = 0;
     startTimer();
     tick();
     updateButtons();
@@ -1089,6 +1189,21 @@
     });
     host.appendChild(tests);
 
+    /* 音が鳴らなかったとき用: 直近の動作ログを画面に出す (スクリーンショットで教えてもらえる) */
+    host.appendChild(h('div', 'sec-title', '音の診断 (鳴らなかったとき用)'));
+    var dbtn = h('button', 'chip', '診断ログを表示');
+    var dpre = h('pre', 'diag', '');
+    dpre.hidden = true;
+    dbtn.addEventListener('click', function () {
+      dpre.textContent = 'Ver ' + VERSION + '　音の出力=' + AudioEngine.ctxState() +
+        '　読み上げ=' + (window.speechSynthesis ? '可' : '不可') + '\n' +
+        (diagLog.slice(-40).join('\n') || '(まだログなし)');
+      dpre.hidden = false;
+      dbtn.textContent = '診断ログを更新';
+    }, false);
+    host.appendChild(dbtn);
+    host.appendChild(dpre);
+
     host.appendChild(h('div', 'note',
       'Ver ' + VERSION + '\n' +
       '・消音スイッチがONでも鳴る作りですが、音が出ないときはスイッチをOFFにしてみてください。\n' +
@@ -1162,6 +1277,7 @@
       init: init,
       pressStart: onStartPressed,
       pressReset: onResetPressed,
+      getLog: function () { return diagLog; },
       getRun: function () { return run; },
       getSegs: function () { return segs; },
       setCfg: function (o) { for (var k in o) { if (o.hasOwnProperty(k)) { cfg[k] = o[k]; } } onCfgChanged(); },

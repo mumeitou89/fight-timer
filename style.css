@@ -286,6 +286,22 @@ input[type=range] { width: 52vw; max-width: 260px; }
 .tests { display: flex; flex-wrap: wrap; }
 .tests .chip { height: 40px; margin: 0 8px 8px 0; }
 
+.diag {
+  margin: 10px 0 0;
+  padding: 10px;
+  background: #181818;
+  border: 1px solid #2c2c2c;
+  border-radius: 8px;
+  font-family: Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #9a9a9a;
+  white-space: pre-wrap;
+  word-break: break-all;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .note {
   margin-top: 22px;
   font-size: 12px;
