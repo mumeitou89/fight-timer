@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.0';
+  var VERSION = '1.5.0';
   var STORE_KEY = 'ringtimer.cfg.v1';
 
   /* ================================================================
@@ -59,9 +59,9 @@
     { name: 'ボクシング 3分×3',   prepare: 30, rounds: 3, round: 180, rest: 60 },
     { name: 'キック 3分×5',       prepare: 30, rounds: 5, round: 180, rest: 60 },
     { name: 'MMA 5分×3',          prepare: 30, rounds: 3, round: 300, rest: 60 },
-    { name: '空手 2分×3',         prepare: 10, rounds: 3, round: 120, rest: 30 },
+    { name: '空手 2分×3',         prepare: 10, rounds: 3, round: 120, rest: 30, sound: 'taiko' },
     { name: 'サンドバッグ 3分×6', prepare: 10, rounds: 6, round: 180, rest: 30 },
-    { name: 'タバタ 20秒×8',      prepare: 10, rounds: 8, round: 20,  rest: 10 }
+    { name: 'タバタ 20秒×8',      prepare: 10, rounds: 8, round: 20,  rest: 10, sound: 'taiko' }
   ];
 
   var DEFAULTS = {
@@ -677,7 +677,7 @@
   var timerId = null;
   var wakeLock = null;
 
-  var elApp, elPhase, elRoundSeg, elTimeSeg, elInfo, elBtnStart, elBtnReset, elBtnSettings;
+  var elApp, elPhase, elRoundSeg, elTimeSeg, elInfo, elBtnStart, elBtnReset, elBtnSkip, elBtnSettings;
 
   function startTimer() {
     if (timerId === null) { timerId = setInterval(tick, CONFIG.tickMs); }
@@ -929,6 +929,30 @@
     }
   }
 
+  /* ⏭ 次のフェーズへ飛ばす (準備→R1→休憩→R2…)。最後のフェーズなら終了 */
+  function onSkipPressed() {
+    if (run.status !== 'running' && run.status !== 'paused') { return; }
+    var wasRunning = run.status === 'running';
+    AudioEngine.unlock();
+    AudioEngine.cancelSpeech();
+    run.token++;
+    dlog('--- スキップ ' + segs[run.i].type);
+    run.i++;
+    if (run.i >= segs.length) {
+      run.i = segs.length - 1;
+      finishRun(false);
+      return;
+    }
+    run.segStart = Date.now();
+    run.pausedAt = run.segStart;
+    run.flags = {};
+    lastTickAt = 0;
+    if (wasRunning) { enterSound(segs[run.i]); }
+    tick();
+    render();
+    updateButtons();
+  }
+
   function onResetPressed() {
     if (run.status === 'paused' || run.status === 'done') { resetRun(); }
   }
@@ -985,6 +1009,7 @@
                              st === 'paused' ? '再開' : 'もう一度';
     elBtnStart.className = 'btn primary' + (st === 'running' ? ' running' : '');
     elBtnReset.disabled = !(st === 'paused' || st === 'done');
+    elBtnSkip.disabled = !(st === 'running' || st === 'paused');
     elBtnSettings.disabled = !(st === 'idle' || st === 'done');
   }
 
@@ -1232,10 +1257,12 @@
     elInfo = $('info');
     elBtnStart = $('btnStart');
     elBtnReset = $('btnReset');
+    elBtnSkip = $('btnSkip');
     elBtnSettings = $('btnSettings');
 
     elBtnStart.addEventListener('click', onStartPressed, false);
     elBtnReset.addEventListener('click', onResetPressed, false);
+    elBtnSkip.addEventListener('click', onSkipPressed, false);
     elBtnSettings.addEventListener('click', openSheet, false);
     $('btnClose').addEventListener('click', closeSheet, false);
 
@@ -1275,7 +1302,7 @@
   if (window.__RT_TEST) {
     window.__RT_TEST.api = {
       init: init,
-      pressStart: onStartPressed,
+      pressStart: onStartPressed, pressSkip: onSkipPressed,
       pressReset: onResetPressed,
       getLog: function () { return diagLog; },
       getRun: function () { return run; },

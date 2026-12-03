@@ -140,7 +140,7 @@ button {
   letter-spacing: .08em;
 }
 .btn.primary {
-  width: 56vw;
+  width: 44vw;
   background: linear-gradient(#f59a3a, #d9731a);
   color: #1a0f00;
   box-shadow: 0 2px 10px rgba(240,138,36,.35);
@@ -161,6 +161,7 @@ button {
 }
 .btn.sub:active { background: #383838; }
 .btn.sub[disabled] { opacity: .3; }
+.btn.sub.skip { width: 16vw; margin-right: 0; margin-left: 12px; font-size: 22px; }
 
 /* ---------- 横向き ---------- */
 
@@ -172,6 +173,7 @@ button {
   .btn { height: 15vh; min-height: 46px; border-radius: 30px; font-size: 18px; }
   .btn.primary { width: 34vw; }
   .btn.sub { width: 20vw; }
+  .btn.sub.skip { width: 12vw; }
   .info { margin-bottom: 6px; font-size: 12px; }
   .chip { height: 32px; }
 }

@@ -3,7 +3,7 @@
  * audio/ 以下の録音ファイルも一度読み込めば自動でキャッシュされる。
  * アプリを大きく変えたときは CACHE の番号を上げると古いキャッシュが消える。
  */
-var CACHE = 'ring-timer-v1.4.0';
+var CACHE = 'ring-timer-v1.5.0';
 var CORE = [
   './',
   'index.html',
