@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.5.0';
+  var VERSION = '1.8.0';
   var STORE_KEY = 'ringtimer.cfg.v1';
 
   /* ================================================================
@@ -33,11 +33,11 @@
    *   (各ラウンド終了は gong を2回「カンカン」/ taiko を2回「ドドン」)
    *   audio/gong2.mp3 taiko2.mp3 (試合終了=最後のラウンド終了の合図。1ファイルをそのまま1回鳴らす)
    *   audio/clap.mp3             (拍子木)
-   *   audio/r1.mp3 ... r12.mp3 (ラウンドコール) final.mp3 (ファイナルラウンド)
+   *   audio/r1.mp3 ... r10.mp3 (11以降は1に戻る) (ラウンドコール) final.mp3 (ファイナルラウンド)
    *   audio/fight.mp3 box.mp3 hajime.mp3 yame.mp3
    */
-  var AUDIO_KEYS = ['gong', 'gong2', 'taiko', 'taiko2', 'clap', 'buzzer', 'whistle', 'final', 'fight', 'box', 'hajime', 'yame'];
-  (function () { for (var n = 1; n <= 12; n++) { AUDIO_KEYS.push('r' + n); } })();
+  var AUDIO_KEYS = ['gong', 'gong2', 'taiko', 'taiko2', 'clap', 'buzzer', 'whistle', 'showtime', 'min1', 'last1', 'last30', 'final', 'fight', 'box', 'hajime', 'yame'];
+  (function () { for (var n = 1; n <= 10; n++) { AUDIO_KEYS.push('r' + n); } })();
 
   var SHOUTS = {
     none:   { label: 'なし' },
@@ -47,7 +47,7 @@
   };
 
   /* プリセット。書いてある項目だけ設定が上書きされる (書いてない項目は今の設定のまま) */
-  var PRESET_KEYS = ['prepare', 'rounds', 'round', 'rest', 'warn', 'beep3', 'buzz30', 'sound', 'voice'];
+  var PRESET_KEYS = ['prepare', 'rounds', 'round', 'rest', 'warn', 'beep3', 'buzz30', 'sound', 'voice', 'min1', 'last1', 'last30'];
 
   var PRESETS = [
     { name: 'ヒムカノミット',  prepare: 15, rounds: 2,  round: 180, rest: 45,
@@ -70,6 +70,10 @@
     beep3: true,       // ラスト3秒のピッ
     buzz30: false,     // 残り30秒のブザー (ラウンドが30秒より長いときだけ)
     secOut: true,      // セコンドアウトのホイッスル: 休憩の残り10秒 (休憩が10秒より長いときだけ)
+    min1: false,       // 「1分経過」のセコンドの声 (audio/min1.mp3)
+    last1: false,      // 「ラスト1分」のセコンドの声 (audio/last1.mp3)
+    last30: false,     // 「ラスト30」のセコンドの声 (audio/last30.mp3)。30秒ブザーとは別に、片方だけでも両方でも可
+    intro: true,       // 準備時間の開始時に「Are you ready? It's SHOWTIME!」(audio/showtime.mp3)
     keepAwake: true,   // タイマー動作中は画面を消さない
     sound: 'gong',     // gong / taiko / both
     voice: true,       // ラウンドコール
@@ -522,6 +526,15 @@
       if (!playBuf('whistle', t, 1)) { whistleSynth(t); }
     }
 
+    /* 録音ファイルがあるときだけ鳴る声 (合成音や読み上げの代わりは無し) */
+    function playVoice(key) {
+      trace('voice:' + key);
+      var c = ensure();
+      if (!c) { return; }
+      playBuf(key, c.currentTime + 0.02, 1);
+    }
+    function intro() { playVoice('showtime'); }
+
     /* --- 声: 録音ファイルがあればそれ、無ければ TTS --- */
     /* 端末に入っている日本語の声を集める */
     var jaVoices = [];
@@ -602,7 +615,7 @@
     return {
       unlock: unlock, resumeCtx: resumeCtx, watch: watch, prime: prime, ctxState: ctxState,
       setVol: setVol, preload: preload,
-      startSound: startSound, endSound: endSound, hit: hit, clap: clap, beep: beep, buzz: buzz, whistle: whistle, say: say, cancelSpeech: cancelSpeech,
+      startSound: startSound, endSound: endSound, hit: hit, clap: clap, beep: beep, buzz: buzz, whistle: whistle, intro: intro, playVoice: playVoice, say: say, cancelSpeech: cancelSpeech,
       voiceNames: voiceNames, refreshVoices: refreshVoices
     };
   })();
@@ -735,7 +748,9 @@
 
   function roundCallText(n) {
     if (n === cfg.rounds && n > 1) { return { key: 'final', text: 'ファイナルラウンド' }; }
-    return { key: 'r' + n, text: 'ラウンド ' + (ROUND_WORDS[n] || n) };
+    /* 11ラウンド目以降は 1 に戻して読む (11→1, 12→2 …) */
+    var m = ((n - 1) % 10) + 1;
+    return { key: 'r' + m, text: 'ラウンド ' + ROUND_WORDS[m] };
   }
 
   function shoutStart() {
@@ -755,7 +770,10 @@
 
   /* セグメントに入った瞬間の音 */
   function enterSound(seg) {
-    if (seg.type === 'round') {
+    if (seg.type === 'prepare') {
+      /* 準備が短いと、ラウンドコール(残り3秒)と重なるので鳴らさない */
+      if (cfg.intro && seg.dur >= 8) { AudioEngine.intro(); }
+    } else if (seg.type === 'round') {
       AudioEngine.startSound();
     } else if (seg.type === 'rest') {
       AudioEngine.endSound(false);
@@ -792,6 +810,21 @@
       if (!f.shout && elapsed >= CONFIG.fightDelay) {
         f.shout = true;
         shoutStart();
+      }
+      /* セコンドの声: 「1分経過」(開始から60秒) / 「ラスト1分」(残り60秒)。
+         90秒未満のラウンドでは鳴らさない。2分前後だと同時になるので「ラスト1分」を優先 */
+      if (cfg.min1 && seg.dur >= 90 && !f.min1 && elapsed >= 60 &&
+          !(cfg.last1 && Math.abs((seg.dur - 60) - 60) < 8)) {
+        f.min1 = true;
+        AudioEngine.playVoice('min1');
+      }
+      if (cfg.last1 && seg.dur >= 90 && !f.last1 && remaining <= 60) {
+        f.last1 = true;
+        AudioEngine.playVoice('last1');
+      }
+      if (cfg.last30 && seg.dur > 30 && !f.last30 && remaining <= 30) {
+        f.last30 = true;
+        AudioEngine.playVoice('last30');
       }
       if (cfg.warn > 0 && seg.dur > cfg.warn && !f.clap && remaining <= cfg.warn) {
         f.clap = true;
@@ -1038,6 +1071,10 @@
     { k: 'beep3',   label: 'ラスト3秒ピッ',  kind: 'toggle' },
     { k: 'buzz30',  label: '残り30秒ブザー', kind: 'toggle' },
     { k: 'secOut',  label: 'セコンドアウト(休憩10秒前)', kind: 'toggle' },
+    { k: 'min1',    label: 'セコンド「1分経過」', kind: 'toggle' },
+    { k: 'last1',   label: 'セコンド「ラスト1分」', kind: 'toggle' },
+    { k: 'last30',  label: 'セコンド「ラスト30」', kind: 'toggle' },
+    { k: 'intro',   label: '準備開始コール(SHOWTIME)', kind: 'toggle' },
     { k: 'sound',   label: '合図の音',       kind: 'seg',
       opts: [['gong', 'ゴング'], ['taiko', '太鼓'], ['both', '両方']] },
     { k: 'voice',   label: 'ラウンドコール', kind: 'toggle' },
@@ -1205,6 +1242,10 @@
       ['拍子木', function () { AudioEngine.clap(); }],
       ['ブザー', function () { AudioEngine.buzz(); }],
       ['ホイッスル', function () { AudioEngine.whistle(); }],
+      ['準備コール', function () { AudioEngine.intro(); }],
+      ['1分経過', function () { AudioEngine.playVoice('min1'); }],
+      ['ラスト1分', function () { AudioEngine.playVoice('last1'); }],
+      ['ラスト30', function () { AudioEngine.playVoice('last30'); }],
       ['ラウンドコール', function () { var rc = roundCallText(1); AudioEngine.say(rc.key, rc.text); }],
       ['かけ声', function () { shoutStart(); }]
     ].forEach(function (t) {
