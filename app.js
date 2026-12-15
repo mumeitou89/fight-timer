@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.8.0';
+  var VERSION = '1.9.3';
   var STORE_KEY = 'ringtimer.cfg.v1';
 
   /* ================================================================
@@ -47,22 +47,35 @@
   };
 
   /* プリセット。書いてある項目だけ設定が上書きされる (書いてない項目は今の設定のまま) */
-  var PRESET_KEYS = ['prepare', 'rounds', 'round', 'rest', 'warn', 'beep3', 'buzz30', 'sound', 'voice', 'min1', 'last1', 'last30'];
+  var PRESET_KEYS = ['prepare', 'rounds', 'round', 'rest', 'warn', 'beep3', 'buzz30', 'sound', 'voice',
+                     'shout', 'intro', 'min1', 'last1', 'last30'];
+  /* プリセットを選ぶと、書いていない項目は標準の値に戻る (前に選んだプリセットの設定が残らないように) */
+  var PRESET_BASE = { warn: 10, beep3: true, buzz30: false, sound: 'gong', voice: true,
+                      shout: 'fight', intro: true, min1: false, last1: false, last30: false };
 
   var PRESETS = [
     { name: 'ヒムカノミット',  prepare: 15, rounds: 2,  round: 180, rest: 45,
-      warn: 10, beep3: false, buzz30: true,  sound: 'gong', voice: true },
+      warn: 10, beep3: false, buzz30: true,  sound: 'gong', voice: true, min1: true, last1: true },
     { name: '２分交互ミット',  prepare: 15, rounds: 20, round: 120, rest: 15,
-      warn: 10, beep3: false, buzz30: true,  sound: 'gong', voice: true },
+      warn: 10, beep3: false, buzz30: true,  sound: 'gong', voice: true, min1: true, last1: true },
     { name: 'BOX HI(i)T',      prepare: 15, rounds: 8,  round: 20,  rest: 10,
-      warn: 10, beep3: false, buzz30: false, sound: 'gong', voice: true },
-    { name: 'ボクシング 3分×3',   prepare: 30, rounds: 3, round: 180, rest: 60 },
-    { name: 'キック 3分×5',       prepare: 30, rounds: 5, round: 180, rest: 60 },
+      warn: 10, beep3: false, buzz30: false, sound: 'gong', voice: true, shout: 'box' },
+    { name: 'ボクシング 3分×4',   prepare: 30, rounds: 4, round: 180, rest: 60, shout: 'box', min1: true, last1: true },
+    { name: 'キック 3分×5',       prepare: 30, rounds: 5, round: 180, rest: 60, min1: true, last1: true },
     { name: 'MMA 5分×3',          prepare: 30, rounds: 3, round: 300, rest: 60 },
-    { name: '空手 2分×3',         prepare: 10, rounds: 3, round: 120, rest: 30, sound: 'taiko' },
+    { name: '空手 2分×3',         prepare: 10, rounds: 3, round: 120, rest: 30, sound: 'taiko',
+      voice: false, intro: false, shout: 'hajime', min1: true, last1: true },
     { name: 'サンドバッグ 3分×6', prepare: 10, rounds: 6, round: 180, rest: 30 },
-    { name: 'タバタ 20秒×8',      prepare: 10, rounds: 8, round: 20,  rest: 10, sound: 'taiko' }
+    { name: 'タバタ 20秒×8',      prepare: 10, rounds: 8, round: 20,  rest: 10, sound: 'taiko', intro: false }
   ];
+
+  function applyPreset(p) {
+    for (var i = 0; i < PRESET_KEYS.length; i++) {
+      var k = PRESET_KEYS[i];
+      if (p.hasOwnProperty(k)) { cfg[k] = p[k]; }
+      else if (PRESET_BASE.hasOwnProperty(k)) { cfg[k] = PRESET_BASE[k]; }
+    }
+  }
 
   var DEFAULTS = {
     prepare: 30, rounds: 3, round: 180, rest: 60,
@@ -1216,9 +1229,7 @@
     PRESETS.forEach(function (p) {
       var b = h('button', 'chip', p.name);
       b.addEventListener('click', function () {
-        for (var i = 0; i < PRESET_KEYS.length; i++) {
-          if (p.hasOwnProperty(PRESET_KEYS[i])) { cfg[PRESET_KEYS[i]] = p[PRESET_KEYS[i]]; }
-        }
+        applyPreset(p);
         onCfgChanged();
         refreshSheet();
       }, false);
@@ -1351,7 +1362,8 @@
       setCfg: function (o) { for (var k in o) { if (o.hasOwnProperty(k)) { cfg[k] = o[k]; } } onCfgChanged(); },
       buildSegments: buildSegments,
       segSVG: segSVG,
-      tick: tick
+      tick: tick,
+      applyPreset: applyPreset, presets: PRESETS, getCfg: function () { return cfg; }
     };
   } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, false);
