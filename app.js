@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.9.3';
+  var VERSION = '1.9.5';
   var STORE_KEY = 'ringtimer.cfg.v1';
 
   /* ================================================================
